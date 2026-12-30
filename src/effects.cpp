@@ -12,6 +12,8 @@ template<class T> static T& At(uintptr_t a) { return *reinterpret_cast<T*>(a); }
 struct Pool { uint8_t* objects; uint8_t* flags; int size; };
 constexpr int PED_SIZE = 0x7C4, MAX_FX = 8;
 
+static V3 operator-(V3 a, V3 b) { return {a.x-b.x, a.y-b.y, a.z-b.z}; }
+
 static V3 PedPos(uint8_t* p) {
     uint8_t* m = At<uint8_t*>((uintptr_t)p + 0x14);
     return m ? At<V3>((uintptr_t)m + 0x30) : At<V3>((uintptr_t)p + 0x4);
@@ -151,7 +153,6 @@ static_assert(sizeof(Vtx) == 36, "vertex");
 struct Batch { std::vector<Vtx> v; std::vector<uint16_t> i; };
 static Batch solid, fade, glow;
 
-static V3 operator-(V3 a, V3 b) { return {a.x-b.x, a.y-b.y, a.z-b.z}; }
 static V3 operator*(V3 a, float s) { return {a.x*s, a.y*s, a.z*s}; }
 static V3 Cross(V3 a, V3 b) { return {a.y*b.z-a.z*b.y, a.z*b.x-a.x*b.z, a.x*b.y-a.y*b.x}; }
 static V3 Norm(V3 a) { float l = sqrtf(a.x*a.x+a.y*a.y+a.z*a.z); return l > 1e-5f ? a * (1/l) : V3{0,0,1}; }
