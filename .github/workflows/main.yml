@@ -1,0 +1,24 @@
+name: Build ASI
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build -A Win32
+
+      - name: Build
+        run: cmake --build build --config Release
+
+      - name: Upload ASI
+        uses: actions/upload-artifact@v4
+        with:
+          name: KillEfekRawaRontok
+          path: build/Release/*.asi
