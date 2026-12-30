@@ -5,6 +5,7 @@
 #include <vector>
 #include <cstring>
 #include <cstdlib>
+#include <algorithm>
 
 // Alamat GTA SA 1.0 US (diverifikasi versinya di main.cpp). Semua hanya DIBACA.
 template<class T> static T& At(uintptr_t a) { return *reinterpret_cast<T*>(a); }
@@ -19,21 +20,21 @@ static bool IsDead(uint8_t* p) {
     int state = At<int>((uintptr_t)p + 0x530);
     return At<float>((uintptr_t)p + 0x540) <= 0.f || state == 54 || state == 55;
 }
-struct Fx { V3 pos; float age; int type; bool live; uint8_t* victim; uint8_t victimFlag; };
-
-// Jangan pakai pointer karakter lama setelah slot pool dihapus/dipakai ulang.
+// Pool generation is retained so a recycled SA-MP ped is never animated.
+struct Fx { V3 pos; float age; int type; bool live; uint8_t* victim; uint8_t generation; bool pose; int bones; alignas(16) uint8_t matrices[64*64]; };
 static bool ValidVictim(const Fx& f) {
     if (!f.victim) return false;
-    Pool* pool = At<Pool*>(0xB74490);
-    if (!pool || !pool->objects || !pool->flags || pool->size <= 0 || pool->size > 512) return false;
-    uintptr_t base = (uintptr_t)pool->objects, ptr = (uintptr_t)f.victim;
-    if (ptr < base || (ptr - base) % PED_SIZE) return false;
-    size_t i = (ptr - base) / PED_SIZE;
-    return i < (size_t)pool->size && !(pool->flags[i] & 0x80) && pool->flags[i] == f.victimFlag;
+    Pool* pool=At<Pool*>(0xB74490);
+    if (!pool || !pool->objects || !pool->flags || pool->size<=0 || pool->size>512) return false;
+    uintptr_t delta=(uintptr_t)f.victim-(uintptr_t)pool->objects;
+    if (delta >= (uintptr_t)pool->size*PED_SIZE || delta%PED_SIZE) return false;
+    uint8_t flag=pool->flags[delta/PED_SIZE];
+    return !(flag&0x80) && flag==f.generation;
 }
 static Fx fxs[MAX_FX];
 struct Step { V3 pos; float age; };
-static Step steps[24]; static int stepNext;
+static Step steps[64]; static int stepNext;
+static V3 PedBone(uint8_t*, unsigned);
 static struct { uint8_t flag; bool alive; float hit; V3 pos; } seen[512];
 static float shotAge = 99;
 static int deaths, mineCount;                 // penghitung diagnosa
@@ -59,16 +60,13 @@ static void Spawn(V3 p, int type, uint8_t* victim = nullptr) {
         if (!fxs[i].live) { slot = i; break; }
         if (fxs[i].age > fxs[slot].age) slot = i;
     }
-    uint8_t flag = 0;
-    if (victim) {
-        Pool* pool = At<Pool*>(0xB74490);
-        if (pool && pool->objects && pool->flags && (uintptr_t)victim >= (uintptr_t)pool->objects) {
-            uintptr_t delta = (uintptr_t)victim - (uintptr_t)pool->objects;
-            if (delta % PED_SIZE == 0 && delta / PED_SIZE < (unsigned)pool->size)
-                flag = pool->flags[delta / PED_SIZE];
-        }
+    Fx& f=fxs[slot]; f.pos=p; f.age=0; f.type=type; f.live=true; f.victim=victim; f.pose=false; f.bones=0; f.generation=0;
+    Pool* pool=At<Pool*>(0xB74490);
+    if (victim && pool && pool->objects && pool->flags) {
+        uintptr_t d=(uintptr_t)victim-(uintptr_t)pool->objects;
+        if (d<(uintptr_t)std::min(pool->size,512)*PED_SIZE && d%PED_SIZE==0) f.generation=pool->flags[d/PED_SIZE];
+        else f.victim=nullptr;
     }
-    fxs[slot] = {p, 0.f, type, true, victim, flag};
     Play(type);
 }
 
@@ -90,7 +88,7 @@ static int PickFx() {
 
 void UpdateEffects(float dt) {
     clockT += dt;
-    density = dt > 1.f / 45 ? 0.5f : 1.f;   // otomatis kurangi partikel jika FPS turun
+    density = (cfg.quality==0 ? .35f : cfg.quality==1 ? .65f : 1.f) * (dt > 1.f / 45 ? .65f : 1.f);   // otomatis kurangi partikel jika FPS turun
     uint8_t* me = At<uint8_t*>(0xB6F5F0);
     Pool* pool = At<Pool*>(0xB74490);
     if (me != lastPlayer || !me || !pool) {  // respawn / reconnect / muat ulang
@@ -131,17 +129,19 @@ void UpdateEffects(float dt) {
             kill(e.pos, true); e.hit = 99;
         }
         e.hit = (shotAge < .25f && aimed(now)) ? 0 : e.hit + dt;
-        if (e.alive && dead) {
-            bool mine = At<uint8_t*>((uintptr_t)p + 0x764) == me || e.hit < 2.f;
-            kill(now, mine, p);
-        }
+        if (e.alive && dead) kill(now, At<uint8_t*>((uintptr_t)p + 0x764) == me || e.hit < 2.f, p);
         e.flag = flag; e.alive = !dead; e.pos = now;
     }
-    V3 pos = PedPos(me);
-    static V3 last;
-    float dx = pos.x - last.x, dy = pos.y - last.y;
-    if (cfg.steps && dx*dx + dy*dy > 0.8f) {
-        steps[stepNext++ % 24] = {{pos.x, pos.y, pos.z - 0.95f}, 0.f}; last = pos;
+    // Alternating feet use animated ankle positions, not distance from a fixed origin.
+    static V3 lastFeet[2]{}; static float since[2]={99,99};
+    const unsigned footIds[2]={43,53};
+    for(int j=0;j<2;j++) {
+        since[j]+=dt; V3 foot=PedBone(me,footIds[j]);
+        V3 delta=foot-lastFeet[j]; float d2=delta.x*delta.x+delta.y*delta.y;
+        if(cfg.steps && d2>.16f && d2<16.f && since[j]>.15f) {
+            steps[stepNext++%64]={{foot.x,foot.y,foot.z-.08f},0}; since[j]=0;
+        }
+        lastFeet[j]=foot;
     }
 }
 
@@ -161,6 +161,7 @@ static uint32_t Rgb(float r, float g, float b, float a) {
     return ((uint32_t)(a*255) << 24) | ((uint32_t)(r*255) << 16) | ((uint32_t)(g*255) << 8) | (uint32_t)(b*255);
 }
 static uint32_t Col(float a, float hue = 0) {
+    a=std::clamp(a*cfg.intensity,0.f,1.f);
     float r = cfg.color[0], g = cfg.color[1], b = cfg.color[2];
     if (cfg.rainbow) ImGui::ColorConvertHSVtoRGB(fmodf(clockT*.25f + hue, 1.f), .8f, 1.f, r, g, b);
     return Rgb(r, g, b, a);
@@ -249,14 +250,17 @@ static void Sphere(Batch& o, V3 c, float r, uint32_t col, int seg = 16, int rows
     });
 }
 // cahaya/asap lembut yang selalu menghadap kamera, tepinya memudar
-static void Soft(Batch& o, V3 c, float r, uint32_t col) {
-    uint8_t* m = At<uint8_t*>(0xB6F028 + 0x14);
-    if (!m) return;
-    V3 right = At<V3>((uintptr_t)m), up = At<V3>((uintptr_t)m + 0x20), n{0,0,1};
-    uint32_t edge = col & 0x00FFFFFF;
-    for (int i = 0; i < 16; ++i) {
-        float a = i * .3927f, b = (i+1) * .3927f;
-        TriN(o, c, n, col, c + (right*cosf(a) + up*sinf(a)) * r, n, edge, c + (right*cosf(b) + up*sinf(b)) * r, n, edge);
+static void Soft(Batch& o,V3 c,float r,uint32_t col) {
+    uint8_t* m=At<uint8_t*>(0xB6F028+0x14); if(!m)return;
+    V3 right=At<V3>((uintptr_t)m),up=At<V3>((uintptr_t)m+0x20),n{0,0,1};
+    int seg=cfg.quality==2?48:cfg.quality==1?32:16;
+    int rings=cfg.quality==2?10:cfg.quality==1?6:3;
+    auto point=[&](float a,float t){return c+(right*cosf(a)+up*sinf(a))*(r*t);};
+    auto color=[&](float t){float a=(col>>24)/255.f; float k=1-t*t;return (col&0xFFFFFF)|((uint32_t)(a*k*k*255)<<24);};
+    for(int j=0;j<rings;j++)for(int i=0;i<seg;i++){
+        float t0=(float)j/rings,t1=(float)(j+1)/rings,a0=i*6.283185f/seg,a1=(i+1)*6.283185f/seg;
+        TriN(o,point(a0,t0),n,color(t0),point(a1,t0),n,color(t0),point(a1,t1),n,color(t1));
+        TriN(o,point(a0,t0),n,color(t0),point(a1,t1),n,color(t1),point(a0,t1),n,color(t1));
     }
 }
 static void Spark(V3 c, float r, uint32_t col) { Soft(glow, c, r * 2.5f, col); }
@@ -301,20 +305,33 @@ static float Offset(const Fx& f) {
     return 0;
 }
 
-// Skin asli korban (sesuai skin ID-nya): hanya matriks animasi saat render, lalu dikembalikan
+// Original textured ped is rendered with a frozen pose while its pool slot is valid.
+// No detached clone is created: a recycled/deleted ped is never dereferenced.
 static void (__fastcall* oPedRender)(uint8_t*, void*);
 static void __fastcall HookPedRender(uint8_t* ped, void* edx) {
-    float off = 0;
-    for (auto& f : fxs) if (f.live && f.victim == ped && ValidVictim(f) && IsDead(ped)) off = Offset(f);
-    uint8_t* clump = At<uint8_t*>((uintptr_t)ped + 0x18);
-    uint8_t* hier = off != 0 && clump ? ((uint8_t*(__cdecl*)(void*))0x734A40)(clump) : nullptr;
-    int n = hier ? At<int>((uintptr_t)hier + 4) : 0;
-    uintptr_t mats = hier ? At<uintptr_t>((uintptr_t)hier + 8) : 0;
-    if (!mats || n < 1 || n > 64) { oPedRender(ped, edx); return; }
-    float old[64];
-    for (int i = 0; i < n; ++i) { float& z = At<float>(mats + i*64 + 0x38); old[i] = z; z += off; }
-    oPedRender(ped, edx);
-    for (int i = 0; i < n; ++i) At<float>(mats + i*64 + 0x38) = old[i];
+    Fx* fx=nullptr;
+    for(auto& f:fxs) if(f.live && f.victim==ped && ValidVictim(f) && IsDead(ped)) {fx=&f;break;}
+    if(!fx) {oPedRender(ped,edx);return;}
+    uint8_t* clump=At<uint8_t*>((uintptr_t)ped+0x18);
+    uint8_t* hier=clump?((uint8_t*(__cdecl*)(void*))0x734A40)(clump):nullptr;
+    int n=hier?At<int>((uintptr_t)hier+4):0;
+    uintptr_t mats=hier?At<uintptr_t>((uintptr_t)hier+8):0;
+    if(!mats||n<1||n>64){oPedRender(ped,edx);return;}
+    alignas(16) uint8_t old[64*64]; memcpy(old,(void*)mats,n*64);
+    if(!fx->pose){memcpy(fx->matrices,old,n*64);fx->bones=n;fx->pose=true;}
+    if(fx->bones!=n){oPedRender(ped,edx);return;}
+    memcpy((void*)mats,fx->matrices,n*64);
+    // Rotate around root, translate to captured death position, and ease animation.
+    V3 root=At<V3>((uintptr_t)fx->matrices+0x30);
+    float angle=(fx->type==0||fx->type==5)?Ease(fx->age/cfg.duration)*6.283185f:0;
+    float cs=cosf(angle), sn=sinf(angle), off=Offset(*fx);
+    for(int i=0;i<n;i++){
+        uintptr_t m=mats+i*64;
+        for(int j=0;j<3;j++){float x=At<float>(m+j*4),y=At<float>(m+j*4+4);At<float>(m+j*4)=x*cs-y*sn;At<float>(m+j*4+4)=x*sn+y*cs;}
+        V3 q=At<V3>(m+0x30)-root;
+        At<V3>(m+0x30)=fx->pos+V3{q.x*cs-q.y*sn,q.x*sn+q.y*cs,q.z+off};
+    }
+    oPedRender(ped,edx); memcpy((void*)mats,old,n*64);
 }
 
 // cahaya dinamis game yang menerangi lingkungan dan karakter
@@ -372,7 +389,7 @@ static void BoneHand(V3 root, V3 wrist, V3 toward, float curl, float s, float ph
     }
 }
 static void HellHands(const Fx& f, float t, float a, float s) {
-    V3 c = f.victim && IsDead(f.victim) ? PedPos(f.victim) : f.pos;
+    V3 c = ValidVictim(f) && IsDead(f.victim) ? PedPos(f.victim) : f.pos;
     V3 ground{c.x, c.y, f.pos.z - .97f};
     float open = Ease(t/.2f), curl = Ease((t-.3f)/.17f), sink = Sink(t);
     lampPos = ground + V3{0,0,.35f};
@@ -461,7 +478,7 @@ static void DrawOne(const Fx& f) {
         break; }
     case 4: HellHands(f, t, a, s); break;
     case 5: {                                      // tali menarik korban ke langit
-        V3 base = f.victim && IsDead(f.victim) ? PedPos(f.victim) : p;
+        V3 base = ValidVictim(f) && IsDead(f.victim) ? PedPos(f.victim) : p;
         V3 top = p + V3{0,0,9}, neck = base + V3{0,0,Offset(f) + .15f};
         V3 end = top + (neck - top) * Ease(t/.2f);
         uint32_t rope = Rgb(.78f, .6f, .34f, a);
@@ -489,26 +506,94 @@ static void DrawOne(const Fx& f) {
     }
 }
 
+
+static V3 PedBone(uint8_t* ped, unsigned id) {
+    using Fn = void(__thiscall*)(void*, V3*, unsigned, bool);
+    V3 v{}; ((Fn)0x5E4280)(ped, &v, id, false); return v;
+}
+static void GhostSkeleton(V3 c, float k, float phase, uint32_t col) {
+    V3 side{cosf(phase),sinf(phase),0}, up{0,0,1};
+    auto pt=[&](float x,float y,float z){return c+side*(x*k)+up*(z*k)+V3{0,0,y*k};};
+    auto limb=[&](V3 a,V3 b){Bone(a,b,.022f*k,col); Spark(a,.025f*k,col);};
+    V3 head=pt(0,0,.32f), neck=pt(0,0,.16f), hip=pt(0,0,-.13f);
+    Skull(head,.105f*k,col,V3{-side.y,side.x,0});
+    limb(neck,hip);
+    for(int i=0;i<3;i++) limb(pt(-.10f,0,.12f-i*.07f),pt(.10f,0,.12f-i*.07f));
+    for(float sign : {-1.f,1.f}) {
+        V3 shoulder=pt(sign*.14f,0,.14f), elbow=pt(sign*.22f,0,-.03f), hand=pt(sign*.17f,0,-.19f);
+        limb(neck,shoulder); limb(shoulder,elbow); limb(elbow,hand);
+        V3 knee=pt(sign*.12f,0,-.32f), foot=pt(sign*.16f,0,-.48f);
+        limb(hip,knee); limb(knee,foot);
+    }
+}
+static void FireTrace(V3 p, float age, float phase, float size) {
+    float fade=1.f-Ease(age/1.4f);
+    if(fade<=0) return;
+    Soft(glow,p+V3{0,0,.035f},size*.45f,Col(fade*.32f));
+    for(int j=0;j<5;j++) {
+        float a=j*2.4f+phase;
+        V3 q=p+V3{cosf(a)*size*.32f,sinf(a)*size*.32f,0};
+        Flame(q,size*.10f,(.15f+.07f*sinf(phase+j))*size,phase+j,Col(fade*.65f,j*.06f));
+    }
+}
+// Defensive memory reader for optional weapon mesh traversal. Layout is GTA SA 1.0 US RW.
+static bool Readable(const void* p,size_t n){
+    MEMORY_BASIC_INFORMATION m{}; if(!p||!VirtualQuery(p,&m,sizeof(m))||m.State!=MEM_COMMIT||m.Protect&(PAGE_NOACCESS|PAGE_GUARD))return false;
+    uintptr_t a=(uintptr_t)p,b=(uintptr_t)m.BaseAddress; return a>=b&&n<=m.RegionSize-(a-b);
+}
+template<class T> static bool ReadMem(uintptr_t a,T& v){if(!Readable((void*)a,sizeof(T)))return false;memcpy(&v,(void*)a,sizeof(T));return true;}
+static V3 MatrixPoint(uintptr_t m,V3 p){
+    V3 r=At<V3>(m),u=At<V3>(m+16),a=At<V3>(m+32),t=At<V3>(m+48);return t+r*p.x+u*p.y+a*p.z;
+}
+static void WeaponAura(uint8_t* ped){
+    uintptr_t obj=0,frame=0,geom=0,mt=0,verts=0; uint8_t type=0; int count=0;
+    // CPed::m_pWeaponObject (0x6D4), RpAtomic geometry and frame.
+    if(!ReadMem((uintptr_t)ped+0x6D4,obj)||!obj||!ReadMem(obj,type)||type!=1||
+       !ReadMem(obj+4,frame)||!ReadMem(obj+24,geom)||!frame||!geom||
+       !ReadMem(geom+12,count)||count<3||count>100000||!ReadMem(geom+84,mt)||!mt||
+       !ReadMem(mt+20,verts)||!Readable((void*)verts,(size_t)count*sizeof(V3))||!Readable((void*)(frame+80),64))return;
+    // Evenly sample real model vertices. No guessed weapon length or orientation.
+    int budget=(int)(40*density); if(budget<12)budget=12;
+    for(int i=0;i<budget;i++){
+        int index=(int)((uint64_t)i*count/budget); V3 local=At<V3>(verts+index*sizeof(V3));
+        if(!std::isfinite(local.x)||!std::isfinite(local.y)||!std::isfinite(local.z))continue;
+        V3 q=MatrixPoint(frame+80,local); float flicker=.7f+.3f*sinf(clockT*cfg.speed*8+i*2.4f);
+        Soft(glow,q,.045f*cfg.scale*flicker,Col(.25f*cfg.intensity));
+        if(i%3==0)Spark(q,.025f*cfg.scale,Col(.65f*cfg.intensity));
+        if(i%5==0)Flame(q,.025f*cfg.scale,.10f*cfg.scale,clockT*cfg.speed+i,Col(.4f*cfg.intensity));
+    }
+}
 static void Cosmetics() {
-    uint8_t* me = At<uint8_t*>(0xB6F5F0);
-    if (!me || IsDead(me)) return;
-    V3 p = PedPos(me);
-    if (cfg.aura) for (int i = 0; i < 3; ++i) {
-        float ph = fmodf(clockT*.5f + i/3.f, 1.f);
-        Ring(p + V3{0,0,-.95f + ph*1.9f}, .55f, Col((1-ph)*.7f, i*.2f), .025f);
+    uint8_t* me=At<uint8_t*>(0xB6F5F0);
+    if(!me || IsDead(me)) return;
+    V3 p=PedPos(me);
+    if(cfg.aura) {
+        // Rangka tulang asli ped: aura mengikuti pose/animasi, bukan cincin statis.
+        const unsigned links[][2]={{1,2},{2,3},{3,4},{4,5},{5,6},
+            {4,21},{21,22},{22,23},{23,24},{4,31},{31,32},{32,33},{33,34},
+            {1,41},{41,42},{42,43},{43,44},{1,51},{51,52},{52,53},{53,54}};
+        for(auto& link:links) {
+            V3 a=PedBone(me,link[0]), b=PedBone(me,link[1]);
+            if(a.z < p.z-2 || a.z > p.z+3 || b.z < p.z-2 || b.z > p.z+3) continue;
+            V3 mid=(a+b)*.5f;
+            Soft(glow,mid,.14f,Col(.22f));
+            Spark(a,.035f,Col(.7f));
+        }
+        for(int i=0;i<3;i++) {
+            float ph=clockT*cfg.speed+i*2.094f;
+            V3 q=p+V3{cosf(ph)*(.65f+i*.08f),sinf(ph)*(.65f+i*.08f),.15f+sinf(ph*1.7f)*.35f};
+            GhostSkeleton(q,.34f*cfg.scale,ph,Col(.48f));
+        }
     }
-    if (cfg.wpnAura && At<uint8_t>((uintptr_t)me + 0x718) > 0) {
-        using Bone = void(__thiscall*)(void*, V3*, unsigned, bool);
-        V3 hand; ((Bone)0x5E4280)(me, &hand, 24, false);
-        Sphere(glow, hand, .11f, Col(.35f));
-        for (int i = 0; i < 6; ++i) Spark(hand + V3{cosf(clockT*4+i)*.18f, sinf(clockT*4+i)*.18f, sinf(clockT*3+i*2)*.12f}, .025f, Col(.9f));
+    if(cfg.wpnAura && At<uint8_t>((uintptr_t)me+0x718)>0) {
+        WeaponAura(me);
     }
-    if (cfg.pet) {
-        V3 q = p + V3{cosf(clockT)*1.1f, sinf(clockT)*1.1f, .7f + sinf(clockT*2.5f)*.12f};
-        if (cfg.pet == 1) Skull(q, .17f, Col(1), p - q);
-        else { Sphere(solid, q, .11f, Col(1)); Sphere(glow, q, .22f, Col(.3f)); }
+    if(cfg.pet) {
+        V3 q=p+V3{cosf(clockT)*1.1f,sinf(clockT)*1.1f,.7f+sinf(clockT*2.5f)*.12f};
+        if(cfg.pet==1) Skull(q,.17f,Col(1),p-q);
+        else {Sphere(solid,q,.11f,Col(1));Sphere(glow,q,.22f,Col(.3f));}
     }
-    for (auto& s : steps) if (s.age < 1.5f) Ring(s.pos, .1f + s.age*.25f, Col(1 - s.age/1.5f), .02f);
+    if(cfg.steps) for(auto& st:steps) if(st.age<1.4f) FireTrace(st.pos,st.age,clockT*cfg.speed+st.pos.x,cfg.scale);
 }
 
 void RenderWorld() {

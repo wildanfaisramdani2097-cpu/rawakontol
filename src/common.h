@@ -15,7 +15,8 @@ inline const char* FX_NAME[FX_COUNT] = {"Rantai Rawa Rontok", "Piramida Emas", "
 struct Config {
     int fx = 0, favorites = 0, pet = 0, aura = 0, wpnAura = 0, steps = 0;
     int enabled = 1, onlyMine = 1, randomFav = 0, rainbow = 0, sound = 1, banner = 1;
-    float color[3] = {0.65f, 0.2f, 1.f}, scale = 1.f, duration = 3.5f, volume = 0.7f;
+    int quality=1;
+    float color[3] = {1.f, 0.32f, 0.06f}, scale = 1.f, duration = 3.5f, volume = 0.7f, speed=1.f, intensity=1.f;
 };
 inline Config cfg;
 inline std::string assetDir;   // ...\RawaRontok\  (diakhiri backslash)

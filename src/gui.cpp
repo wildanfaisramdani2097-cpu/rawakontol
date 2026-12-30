@@ -4,13 +4,14 @@
 static const char* PAGES[] = {"Dashboard", "Kill Effects", "Character Finishers", "Pets", "Character Auras",
     "Weapon Auras", "Footstep Effects", "Sounds", "Favorites", "Settings", "About"};
 
-#define FIELDS(X) X(fx) X(favorites) X(pet) X(aura) X(wpnAura) X(steps) X(enabled) X(onlyMine) X(randomFav) X(rainbow) X(sound) X(banner)
+#define FIELDS(X) X(fx) X(favorites) X(pet) X(aura) X(wpnAura) X(steps) X(enabled) X(onlyMine) X(randomFav) X(rainbow) X(sound) X(banner) X(quality)
 void SaveConfig() {
     FILE* f = fopen((assetDir + "config.ini").c_str(), "w");
     if (!f) return;
     #define W(n) fprintf(f, #n "=%d\n", cfg.n);
     FIELDS(W)
     fprintf(f, "visual=%f %f %f %f %f %f\n", cfg.color[0], cfg.color[1], cfg.color[2], cfg.scale, cfg.duration, cfg.volume);
+    fprintf(f, "extra=%f %f\n", cfg.speed, cfg.intensity);
     fclose(f);
 }
 void LoadConfig() {
@@ -21,9 +22,12 @@ void LoadConfig() {
         #define R(n) sscanf(line, #n "=%d", &cfg.n);
         FIELDS(R)
         sscanf(line, "visual=%f %f %f %f %f %f", &cfg.color[0], &cfg.color[1], &cfg.color[2], &cfg.scale, &cfg.duration, &cfg.volume);
+        sscanf(line, "extra=%f %f", &cfg.speed, &cfg.intensity);
     }
     fclose(f);
     if (cfg.fx < 0 || cfg.fx >= FX_COUNT) cfg.fx = 0;
+    cfg.quality=cfg.quality<0||cfg.quality>2?1:cfg.quality;
+    if (!(cfg.speed>=.25f&&cfg.speed<=3))cfg.speed=1; if (!(cfg.intensity>=.1f&&cfg.intensity<=2))cfg.intensity=1;
     if (!(cfg.duration >= 1.f && cfg.duration <= 8.f)) cfg.duration = 3.5f;
 }
 
@@ -34,8 +38,8 @@ void SetupStyle() {
     s.FramePadding = {10, 7}; s.ItemSpacing = {10, 10};
     ImVec4* c = s.Colors;
     c[ImGuiCol_WindowBg] = {.03f, .02f, .06f, .96f}; c[ImGuiCol_ChildBg] = {.07f, .05f, .12f, 1};
-    c[ImGuiCol_Button] = {.28f, .08f, .5f, 1}; c[ImGuiCol_ButtonHovered] = {.15f, .45f, 1, 1};
-    c[ImGuiCol_ButtonActive] = {.85f, .1f, .25f, 1}; c[ImGuiCol_CheckMark] = c[ImGuiCol_SliderGrab] = {1, .78f, .25f, 1};
+    c[ImGuiCol_Button] = {.55f, .12f, .025f, 1}; c[ImGuiCol_ButtonHovered] = {.95f, .35f, .05f, 1};
+    c[ImGuiCol_ButtonActive] = {.7f, .16f, .03f, 1}; c[ImGuiCol_CheckMark] = c[ImGuiCol_SliderGrab] = {1, .78f, .25f, 1};
     c[ImGuiCol_FrameBg] = {.13f, .09f, .22f, 1};
 }
 
@@ -55,7 +59,7 @@ static void Toggle(const char* label, int& v) {          // sakelar geser
     float t = Anim("t", v ? 1.f : 0.f);
     ImGui::PopID();
     ImDrawList* d = ImGui::GetWindowDrawList();
-    d->AddRectFilled(p, {p.x+46, p.y+24}, Mix({.16f,.12f,.25f,1}, {.55f,.15f,.95f,1}, t), 12);
+    d->AddRectFilled(p, {p.x+46, p.y+24}, Mix({.16f,.12f,.25f,1}, {1,.28f,.05f,1}, t), 12);
     d->AddCircleFilled({p.x+12+22*t, p.y+12}, 9, Mix({.6f,.6f,.7f,1}, {1,.82f,.35f,1}, t));
     d->AddText({p.x+56, p.y+4}, ImGui::GetColorU32(ImGuiCol_Text), label);
 }
@@ -67,8 +71,8 @@ static void Card(int i) {
     ImDrawList* d = ImGui::GetWindowDrawList();
     float lift = h * 3, t = (float)ImGui::GetTime();
     p.y -= lift; q.y -= lift;
-    d->AddRectFilled(p, q, Mix({.09f,.06f,.16f,1}, {.24f,.08f,.45f,1}, s > h ? s : h), 12);
-    d->AddRect(p, q, Mix({.3f,.2f,.5f,1}, {.35f,.6f,1,1}, s), 12, 0, 1 + s);
+    d->AddRectFilled(p, q, Mix({.09f,.06f,.16f,1}, {.32f,.12f,.04f,1}, s > h ? s : h), 12);
+    d->AddRect(p, q, Mix({.3f,.2f,.5f,1}, {1,.4f,.08f,1}, s), 12, 0, 1 + s);
     static const ImVec4 tint[FX_COUNT] = {{1,.2f,.25f,1}, {1,.78f,.25f,1}, {.25f,.9f,1,1}, {.75f,.35f,1,1}, {1,.45f,.1f,1}, {.85f,.68f,.4f,1}};
     ImVec2 c{p.x+80, p.y+34};
     ImU32 col = ImGui::GetColorU32(tint[i]);
@@ -79,11 +83,22 @@ static void Card(int i) {
     if (ImGui::Button((cfg.favorites & (1<<i)) ? "* Favorit" : "+ Favorit", {160, 24})) cfg.favorites ^= 1 << i;
     ImGui::EndGroup(); ImGui::PopID();
 }
+static void PreviewPanel(){
+    ImVec2 p=ImGui::GetCursorScreenPos(), size{ImGui::GetContentRegionAvail().x,130};
+    ImGui::InvisibleButton("visual_preview",size); ImDrawList* d=ImGui::GetWindowDrawList();
+    d->AddRectFilled(p,{p.x+size.x,p.y+size.y},IM_COL32(12,10,17,255),10);
+    ImVec2 c{p.x+size.x*.5f,p.y+65}; float t=(float)ImGui::GetTime()*cfg.speed;
+    ImU32 color=ImGui::ColorConvertFloat4ToU32({cfg.color[0],cfg.color[1],cfg.color[2],.85f});
+    for(int j=4;j>0;j--){float r=15+j*8; ImU32 a=ImGui::ColorConvertFloat4ToU32({cfg.color[0],cfg.color[1],cfg.color[2],.06f*j});d->AddCircle(c,r,a,48,5);}
+    for(int i=0;i<16;i++){float a=t+i*6.283185f/16; ImVec2 q{c.x+cosf(a)*38,c.y+sinf(a)*22};d->AddCircleFilled(q,1.5f,color,12);}
+    d->AddText({p.x+12,p.y+10},IM_COL32(220,220,225,255),"LIVE COLOR PREVIEW");
+}
 static void Cards(bool onlyFav) {
     int n = 0;
     for (int i = 0; i < FX_COUNT; ++i) {
         if (onlyFav && !(cfg.favorites & (1<<i))) continue;
-        if (n++ % 3) ImGui::SameLine();
+        int columns=(int)(ImGui::GetContentRegionAvail().x/170); if(columns<1)columns=1; if(columns>3)columns=3;
+        if (n++ % columns) ImGui::SameLine();
         Card(i);
     }
     if (!n) ImGui::TextDisabled("Belum ada favorit.");
@@ -102,7 +117,7 @@ void DrawGui(bool& open) {
     if (!ImGui::Begin("KILL EFEK RAWA RONTOK 3.0", &open, ImGuiWindowFlags_NoCollapse)) { ImGui::End(); ImGui::PopStyleVar(); return; }
     ImVec2 a = ImGui::GetCursorScreenPos(); float w = ImGui::GetContentRegionAvail().x;
     ImDrawList* d = ImGui::GetWindowDrawList();
-    d->AddRectFilledMultiColor(a, {a.x+w, a.y+4}, IM_COL32(170,40,255,255), IM_COL32(30,140,255,255), IM_COL32(255,190,50,255), IM_COL32(230,30,60,255));
+    d->AddRectFilledMultiColor(a, {a.x+w, a.y+4}, IM_COL32(255,80,10,255), IM_COL32(255,145,20,255), IM_COL32(255,190,50,255), IM_COL32(230,30,60,255));
     float x = a.x + fmodf((float)ImGui::GetTime()*260, w - 80);
     d->AddRectFilledMultiColor({x, a.y}, {x+80, a.y+4}, 0, IM_COL32(255,255,255,170), IM_COL32(255,255,255,170), 0);
     ImGui::Dummy({w, 8});
@@ -112,7 +127,7 @@ void DrawGui(bool& open) {
     float target = top + page * 36.f;
     barY = barY < 0 ? target : barY + (target - barY) * fminf(1, dt*14);
     ImVec2 b{ImGui::GetCursorScreenPos().x, ImGui::GetWindowPos().y + barY};
-    d->AddRectFilledMultiColor(b, {b.x+174, b.y+30}, IM_COL32(150,40,240,230), IM_COL32(40,110,255,90), IM_COL32(40,110,255,90), IM_COL32(150,40,240,230));
+    d->AddRectFilledMultiColor(b, {b.x+174, b.y+30}, IM_COL32(210,65,10,230), IM_COL32(100,30,10,90), IM_COL32(100,30,10,90), IM_COL32(210,65,10,230));
     d->AddRectFilled(b, {b.x+4, b.y+30}, IM_COL32(255,195,60,255), 2);
     for (int i = 0; i < 11; ++i) {
         ImVec2 p = ImGui::GetCursorScreenPos();
@@ -137,19 +152,23 @@ void DrawGui(bool& open) {
         Toggle("Kill effect aktif", cfg.enabled);
         ImGui::Text("Efek terpilih: %s", FX_NAME[cfg.fx]);
         ImGui::Text("FPS: %.0f", ImGui::GetIO().Framerate);
-        if (ImGui::Button("Preview efek", {180, 36})) PreviewEffect(cfg.fx);
+        if (ImGui::Button("Preview efek di game", {180, 36})) PreviewEffect(cfg.fx);
+        PreviewPanel();
         break;
     case 1: case 2: Cards(false); break;
     case 3: ImGui::RadioButton("Tanpa pet", &cfg.pet, 0); ImGui::RadioButton("Tengkorak", &cfg.pet, 1); ImGui::RadioButton("Orb roh", &cfg.pet, 2); break;
-    case 4: Toggle("Aura karakter", cfg.aura); break;
-    case 5: Toggle("Aura senjata", cfg.wpnAura); break;
-    case 6: Toggle("Jejak kaki", cfg.steps); break;
+    case 4: Toggle("Aura api + skeleton karakter", cfg.aura); ImGui::TextWrapped("Glow mengikuti tulang dan pose karakter."); break;
+    case 5: Toggle("Aura senjata", cfg.wpnAura); ImGui::TextWrapped("Sampling vertex model senjata yang sedang dipakai (eksperimental)."); break;
+    case 6: Toggle("Jejak kaki api", cfg.steps); break;
     case 7: Toggle("Suara efek", cfg.sound); ImGui::SliderFloat("Volume", &cfg.volume, 0, 1, "%.2f"); break;
     case 8: Toggle("Acak dari favorit saat kill", cfg.randomFav); Cards(true); break;
     case 9:
         Toggle("Hanya kill saya", cfg.onlyMine); Toggle("Tampilkan ELIMINATED", cfg.banner);
         Toggle("Warna pelangi", cfg.rainbow); ImGui::ColorEdit3("Warna RGB", cfg.color);
         ImGui::SliderFloat("Ukuran", &cfg.scale, .5f, 2.f); ImGui::SliderFloat("Durasi (detik)", &cfg.duration, 1, 8);
+        ImGui::SliderFloat("Kecepatan animasi", &cfg.speed, .25f, 3.f);
+        ImGui::SliderFloat("Intensitas glow", &cfg.intensity, .1f, 2.f);
+        ImGui::Combo("Kualitas", &cfg.quality, "Low\0Medium\0Ultra\0");
         break;
     default:
         ImGui::Text("KILL EFEK RAWA RONTOK 3.0"); ImGui::Text("Created by Rawarontek");
@@ -158,7 +177,7 @@ void DrawGui(bool& open) {
     if (page != 10) {
         ImGui::Separator();
         static double saved = -10;
-        if (ImGui::Button("Simpan", {120, 32})) { SaveConfig(); saved = ImGui::GetTime(); }
+        if (ImGui::Button("Reset", {100, 32})) { cfg = Config{}; } ImGui::SameLine(); if (ImGui::Button("Simpan", {120, 32})) { SaveConfig(); saved = ImGui::GetTime(); }
         if (ImGui::GetTime() - saved < 2) { ImGui::SameLine(); ImGui::TextColored({.3f,1,.5f,1}, "Konfigurasi tersimpan"); }
     }
     ImGui::PopStyleVar(); ImGui::EndGroup();
