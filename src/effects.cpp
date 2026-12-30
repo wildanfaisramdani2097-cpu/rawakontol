@@ -425,6 +425,40 @@ static void HellHands(const Fx& f, float t, float a, float s) {
     }
     lampPos = {0,0,-1000};
 }
+static void CoffinFx(const Fx& f,float t,float a,float s) {
+    V3 g=f.pos+V3{0,0,-.95f};
+    float rise=Ease(t/.22f), close=Ease((t-.52f)/.20f);
+    V3 c=g+V3{0,0,-1.2f*(1-rise)};
+    float w=.48f*s,L=1.05f*s,h=.30f*s;
+    uint32_t wood=Rgb(.20f,.035f,.025f,a), trim=Rgb(.85f,.46f,.12f,a);
+    V3 p0=c+V3{-w,-L,0},p1=c+V3{w,-L,0},p2=c+V3{w,L,0},p3=c+V3{-w,L,0},u{0,0,h};
+    Quad(solid,p0,p1,p2,p3,wood);
+    Quad(solid,p0,p1,p1+u,p0+u,wood);
+    Quad(solid,p1,p2,p2+u,p1+u,wood);
+    Quad(solid,p2,p3,p3+u,p2+u,wood);
+    Quad(solid,p3,p0,p0+u,p3+u,wood);
+    V3 lid[4]={p0+u,p1+u,p2+u,p3+u};
+    // Rotate lid around the rear hinge, then close.
+    float ang=(1-close)*1.15f;
+    for(auto &v:lid){float y=v.y-(c.y+L);v.y=c.y+L+y*cosf(ang);v.z+=y*sinf(ang);}
+    Quad(solid,lid[0],lid[1],lid[2],lid[3],wood);
+    for(int i=0;i<4;i++)Tube(solid,lid[i],lid[(i+1)%4],.025f*s,trim,8);
+    V3 cross=(lid[0]+lid[1]+lid[2]+lid[3])*.25f;
+    Tube(solid,cross+V3{0,0,.015f},cross+V3{0,0,.34f*s},.018f*s,trim,8);
+    Tube(solid,cross+V3{-.12f*s,0,.22f*s},cross+V3{.12f*s,0,.22f*s},.018f*s,trim,8);
+    for(int i=0;i<24;i++){
+        float ang=i*6.2831853f/24;
+        V3 q=g+V3{cosf(ang)*1.5f*s,sinf(ang)*1.5f*s,0};
+        Flame(q,.10f*s,(.25f+.15f*sinf(clockT*8+i))*s,clockT+i,Rgb(1,.25f,.03f,a*.7f));
+    }
+    Ring(g+V3{0,0,.05f},1.5f*s,trim,.04f,clockT);
+    for(int i=0;i<(int)(70*density);i++){
+        float ph=fmodf(f.age*.5f+i*.137f,1.f),ang=i*2.399f;
+        V3 q=g+V3{cosf(ang)*(1+ph)*s,sinf(ang)*(1+ph)*s,ph*2.5f*s};
+        Spark(q,.035f*s,Rgb(1,.4f,.08f,a*(1-ph)));
+    }
+    Soft(glow,c,1.3f*s,Rgb(1,.12f,.02f,a*.35f));
+}
 static void DrawOne(const Fx& f) {
     float t = f.age / cfg.duration, s = cfg.scale;
     float a = t > .8f ? (1-t)*5 : 1, rise = t < .55f ? t/.55f : 1;
@@ -478,6 +512,7 @@ static void DrawOne(const Fx& f) {
         Soft(glow, p, 1.4f*s, Col(a*.22f));
         break; }
     case 4: HellHands(f, t, a, s); break;
+    case 6: CoffinFx(f,t,a,s); break;
     case 5: {                                      // tali menarik korban ke langit
         V3 base = ValidVictim(f) && IsDead(f.victim) ? PedPos(f.victim) : p;
         V3 top = p + V3{0,0,9}, neck = base + V3{0,0,Offset(f) + .15f};
@@ -561,6 +596,7 @@ static void WeaponAura(uint8_t* ped){
         V3 q=MatrixPoint(frame+80,local); float flicker=.7f+.3f*sinf(clockT*cfg.speed*8+i*2.4f);
         Soft(glow,q,.045f*cfg.scale*flicker,Col(.25f*cfg.intensity));
         if(i%3==0)Spark(q,.025f*cfg.scale,Col(.65f*cfg.intensity));
+        if(i%8==0)Skull(q+V3{0,0,.08f},.045f*cfg.scale,Col(.75f*cfg.intensity,i*.1f),V3{0,1,0});
         if(i%5==0)Flame(q,.025f*cfg.scale,.10f*cfg.scale,clockT*cfg.speed+i,Col(.4f*cfg.intensity));
     }
 }
@@ -580,10 +616,10 @@ static void Cosmetics() {
             Soft(glow,mid,.14f,Col(.22f));
             Spark(a,.035f,Col(.7f));
         }
-        for(int i=0;i<3;i++) {
-            float ph=clockT*cfg.speed+i*2.094f;
+        for(int i=0;i<(int)(3+3*density);i++) {
+            float ph=clockT*cfg.speed+i*1.0472f;
             V3 q=p+V3{cosf(ph)*(.65f+i*.08f),sinf(ph)*(.65f+i*.08f),.15f+sinf(ph*1.7f)*.35f};
-            GhostSkeleton(q,.34f*cfg.scale,ph,Col(.48f));
+            GhostSkeleton(q,.28f*cfg.scale,ph,Col(.48f,i*.13f));
         }
     }
     if(cfg.wpnAura && At<uint8_t>((uintptr_t)me+0x718)>0) {
