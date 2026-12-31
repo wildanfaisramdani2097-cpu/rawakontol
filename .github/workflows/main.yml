@@ -1,24 +1,64 @@
-name: Build ASI
+name: build
 
 on:
   push:
   workflow_dispatch:
 
 jobs:
-  build:
+  asi:
     runs-on: windows-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
 
       - name: Configure
         run: cmake -S . -B build -A Win32
 
-      - name: Build
+      - name: Build ASI
         run: cmake --build build --config Release
 
-      - name: Upload ASI
+      - name: Package mod and resources
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $asi = 'build/Release/KillEfekRawaRontok.asi'
+          $assets = 'RawaRontok'
+          $package = 'package'
+
+          if (!(Test-Path $asi)) {
+            throw "ASI tidak ditemukan: $asi"
+          }
+
+          if (!(Test-Path $assets)) {
+            throw "Folder resource tidak ditemukan"
+          }
+
+          $required = @('rip.png') + 
+            (1..9 | ForEach-Object { "kill$_.wav" }) + 
+            (1..4 | ForEach-Object { "fx$_.wav" })
+
+          foreach ($file in $required) {
+            if (!(Test-Path (Join-Path $assets $file))) {
+              throw "Resource hilang: $file"
+            }
+          }
+
+          New-Item -ItemType Directory -Path $package -Force | Out-Null
+
+          Copy-Item $asi -Destination $package
+
+          Copy-Item $assets `
+            -Destination "$package/RawaRontok" `
+            -Recurse -Force
+
+          Get-ChildItem $package -Recurse
+
+      - name: Upload ASI dan Sound
         uses: actions/upload-artifact@v4
         with:
           name: KillEfekRawaRontok
-          path: build/Release/*.asi
+          path: package/
+          if-no-files-found: error
+          retention-days: 14
