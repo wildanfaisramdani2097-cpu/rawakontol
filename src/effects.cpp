@@ -633,23 +633,38 @@ static void DrawOne(const Fx& f) {
     switch (f.type) {
 
     case 8: {
-      V3 g=ground; float drop=(1-Ease(t/.2f))*4, br=Ease((t-.76f)/.2f);
-      float shake=(t>.2f&&t<.76f)?sinf(f.age*25)*.06f:0;
-      uint32_t metal=Rgb(.08f,.55f,.19f,a*(1-br)), glass=Rgb(.08f,.75f,.22f,a*.32f*(1-br));
-      for(int i=0;i<32;i++){
-        float u=i*6.283185f/32,v=(i+1)*6.283185f/32;
-        V3 b=g+V3{cosf(u)*.72f*s+shake,sinf(u)*.72f*s,drop};
-        V3 c=g+V3{cosf(v)*.72f*s+shake,sinf(v)*.72f*s,drop};
-        V3 d=g+V3{cosf(v)*.58f*s+shake,sinf(v)*.58f*s,drop+2*s};
-        V3 e=g+V3{cosf(u)*.58f*s+shake,sinf(u)*.58f*s,drop+2*s};
-        Quad(fade,b,c,d,e,glass); Tube(solid,b,e,.012f*s,metal,5);
-        V3 top=g+V3{shake,0,drop+2.2f*s}; Tri(fade,e,d,top,glass);
-        if(br>0){V3 delta{cosf(u)*br*br*2.8f*s,sinf(u)*br*br*2.8f*s,br*(1-br)*2*s}; Quad(fade,b+delta,c+delta,d+delta,e+delta,glass);}
-        float ph=fmodf(f.age*.7f+i*.17f,1.f);
-        Soft(glow,g+V3{cosf(u)*(.72f+ph*.5f),sinf(u)*(.72f+ph*.5f),ph*1.7f},(.12f+ph*.15f)*s,Rgb(.12f,.85f,.25f,a*(1-ph)*.15f));
+      V3 g=ground; float drop=(1-Ease(t/.19f))*3.5f*s, br=Ease((t-.76f)/.19f);
+      float shake=t>.19f&&t<.76f?sinf(f.age*25)*.035f*s:0;
+      V3 origin=g+V3{shake,0,drop};
+      const int seg=48, rows=10; const float pi=3.14159265f;
+      float radius[11]={.87f,.84f,.79f,.73f,.67f,.61f,.55f,.49f,.42f,.30f,.09f};
+      float height[11]={.08f,.17f,.28f,.40f,.53f,.66f,.79f,.90f,1.00f,1.08f,1.12f};
+      auto point=[&](int j,float ang){return origin+V3{cosf(ang)*radius[j]*s,sinf(ang)*radius[j]*s,height[j]*2.1f*s};};
+      auto tint=[&](int i,int j,float alpha){float v=.5f+.5f*sinf(i*2.73f+j*7.19f); return Rgb(.055f+.10f*v,.17f+.18f*v,.105f+.10f*v,alpha);};
+      for(int i=0;i<seg;i++){
+        float u=2*pi*i/seg,v=2*pi*(i+1)/seg;
+        float alpha=a*(1-br)*(i%3==0?.40f:.68f);
+        for(int j=0;j<rows;j++){
+          V3 b=point(j,u),c=point(j,v),d=point(j+1,v),e=point(j+1,u);
+          if(br<1) Quad(fade,b,c,d,e,tint(i,j,alpha));
+          if(br>0){float k=br*br; V3 delta{cosf(u)*k*(1.1f+.3f*sinf(i*7))*s,sinf(u)*k*(1.1f+.3f*sinf(i*7))*s,(.7f*k-2.2f*k*k)*s}; Quad(fade,b+delta,c+delta,d+delta,e+delta,tint(i,j,a*(1-br)));}
+        }
+        if(br<1){
+          uint32_t edge=Rgb(.17f,.42f,.27f,a*(1-br)*.8f);
+          if(i%4==0){V3 b=point(2,u),d=point(7,u); Tube(fade,b,d,.009f*s,edge,4);}
+          for(int j=0;j<3;j++){float ph=fmodf(f.age*.5f+i*.23f+j*.31f,1.f); V3 q=point(1+i%6,u)+V3{0,0,ph*.35f*s}; Soft(glow,q,(.12f+ph*.12f)*s,Rgb(.12f,.55f,.28f,a*(1-ph)*.08f));}
+        }
       }
-      for(int j=0;j<3;j++) Ring(g+V3{shake,0,drop+j*.6f*s},.72f*s,metal,.025f*s,0,solid);
-      Sphere(solid,g+V3{shake,0,drop+2.2f*s},.11f*s,metal,12,6);
+      if(br<1){
+        uint32_t trim=Rgb(.28f,.42f,.22f,a*(1-br));
+        Ring(origin+V3{0,0,.10f*s},.86f*s,trim,.035f*s,0,fade);
+        Ring(origin+V3{0,0,1.55f*s},.56f*s,trim,.022f*s,0,fade);
+        Ring(origin+V3{0,0,1.66f*s},.52f*s,trim,.016f*s,0,fade);
+        Ring(origin+V3{0,0,2.34f*s},.19f*s,trim,.045f*s,0,fade);
+        for(int k=0;k<16;k++){float u=2*pi*k/16; V3 p=point(5,u),q=point(6,u); Tube(fade,p,q,.015f*s,trim,4); V3 side{-sinf(u)*.045f*s,cosf(u)*.045f*s,0}; Tube(fade,q-side,q+side+V3{0,0,.07f*s},.012f*s,trim,4);}
+        if(t>.55f){uint32_t crack=Rgb(.2f,.95f,.4f,a*(1-br)*Ease((t-.55f)/.18f)); for(int k=0;k<8;k++){float u=k*pi/4+.12f*sinf(k*13.f); V3 last=point(0,u); for(int j=1;j<10;j++){V3 next=point(j,u+.045f*sinf(j*8+k)); Tube(glow,last,next,.012f*s,crack,4); last=next;}}}
+      }
+      if(br>0) for(int i=0;i<48;i++){float u=i*2.39996f, k=br; V3 q=origin+V3{cosf(u)*( .4f+k*2.f)*s,sinf(u)*(.4f+k*2.f)*s,(.4f+fabsf(sinf(i*17))*k*1.4f-2*k*k)*s}; Spark(q,.025f*s,Rgb(.2f,.85f,.4f,a*(1-br)));}
       break; }
 
     case 0: {
@@ -848,7 +863,7 @@ static void DrawClone(const Fx& f, const Pose& p) {
     float spin = 0, lean = 0; V3 shake{0, 0, 0};
     int style = f.type == 8 ? 8 : f.type == 7 ? 5 : f.type == 5 ? 6 : f.type == 6 ? 7 : f.type == 4 || f.type == 2 ? 0 : styles[slot];
     switch (style) {
- case 8: { float hit=act*(.5f+.5f*sinf(f.age*12.566f)); arms(1.2f+hit*.8f,1.8f-hit*.7f); bend(33,36,left,-.8f*hit); bend(23,26,left,-.8f*(1-hit)); break; }
+ case 8: { float phase=fmodf(fmaxf(0.f,t-.20f)/.18f,1.f); float hit=act*sinf(phase*3.14159265f); V3 target=pos(23)+fwd*(.35f+hit*.45f)+up*(.15f+hit*.15f); Reach(p,m,22,target,left*-1.f-up*.25f,act); break; }
     case 0:                                            // meronta
         arms(1.9f + .5f*sinf(w), 1.9f + .5f*sinf(w+2));
         bend(33, 36, left, -act*(.5f + .4f*sinf(w*1.3f))); bend(23, 26, left, -act*(.5f + .4f*sinf(w*1.3f+2)));
