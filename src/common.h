@@ -9,16 +9,16 @@
 struct V3 { float x, y, z; };
 inline V3 operator+(V3 a, V3 b) { return {a.x+b.x, a.y+b.y, a.z+b.z}; }
 
-constexpr int FX_COUNT = 7;
-inline const char* FX_NAME[FX_COUNT] = {"Rantai Rawa Rontok", "Piramida Emas", "Kubus Neon", "Tengkorak Portal", "Tangan Neraka", "Tali Langit", "Coffin Resurrection"};
+constexpr int FX_COUNT = 9;
+inline const char* FX_NAME[FX_COUNT] = {"Rantai Rawa Rontok", "Piramida Emas", "Kubus Neon", "Tengkorak Portal", "Tangan Neraka", "Tali Langit", "Sayap Malaikat", "Peti Mati", "Gentong Rawa"};
 
 struct Config {
     int fx = 0, favorites = 0, pet = 0, aura = 0, wpnAura = 0, steps = 0;
-    int enabled = 1, onlyMine = 1, randomFav = 0, rainbow = 0, sound = 1, banner = 1;
-    int quality=1;
-    float color[3] = {1.f, 0.32f, 0.06f}, scale = 1.f, duration = 3.5f, volume = 0.7f, speed=1.f, intensity=1.f;
+    int enabled = 1, onlyMine = 1, randomFav = 0, rainbow = 0, sound = 1, banner = 1, cycle = 1;
+    float color[3] = {0.65f, 0.2f, 1.f}, scale = 1.f, duration = 3.5f, volume = 0.7f;
 };
 inline Config cfg;
+inline int deaths, mineCount;   // statistik sesi
 inline std::string assetDir;   // ...\RawaRontok\  (diakhiri backslash)
 
 void UpdateEffects(float dt);                 // deteksi eliminasi, kosmetik pemain

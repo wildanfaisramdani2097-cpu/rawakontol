@@ -1,19 +1,24 @@
 # KILL EFEK RAWA RONTOK 3.0
-EXTREME PREMIUM ASI EDITION — By Rawarontek
+Created by Rawarontek
 
-## Status
-Scaffold ASI Windows x86 only. It writes a startup log; it does NOT render a GUI, detect kills, clone victim skins, or play effects. No compiled ASI included.
+**Paket ini berisi source code. File ASI belum dibuat dan kode belum pernah dikompilasi atau diuji di game.**
 
-## Build
-Visual Studio 2022 with Desktop development with C++, CMake.
-Open a Developer Command Prompt for VS 2022:
-cmake -S . -B build -A Win32
-cmake --build build --config Release
+## Build (Windows)
+1. Pasang Visual Studio 2022 (Desktop development with C++, termasuk CMake) dan Git.
+2. Buka "Developer Command Prompt", jalankan `build.bat` (butuh internet: Dear ImGui 1.91.5, MinHook 1.3.3).
 
-## Planned integration
-- Dear ImGui DX9 backend, with proper device reset and input handling.
-- Verified GTA SA 1.0 US and SA-MP version-specific adapters.
-- Local victim representation using verified skin model lookup; no network entity mutation.
-- RenderWare assets and effect lifecycle.
+## Instalasi
+Salin ke folder GTA SA 1.0 US:
+- `build\Release\KillEfekRawaRontok.asi`
+- folder `RawaRontok`
+- ASI Loader (mis. Ultimate ASI Loader) jika belum ada.
 
-Do not install this scaffold as a finished mod. No third-party source or binary is bundled.
+Menu: CTRL+K, /kefek, /rawarontek, /killeffects. Esc menutup.
+
+## Keterbatasan
+- Efek adalah overlay 2D hasil proyeksi 3D: tidak terhalang tembok/karakter.
+- Karakter terangkat berupa figur hologram, bukan salinan model ped.
+- "Hanya kill saya" memakai penyerang terakhir di memori. Di SA-MP sinkronisasi bisa membuatnya tidak terpicu; matikan opsi itu (semua kematian di sekitar memicu efek).
+- Perintah chat dibaca dari ketikan. CTRL+K lebih andal. Jika chat ditutup tanpa Esc/Enter, ketik ulang dari "/".
+- Kursor menu, urutan hook dengan SA-MP, dan mod D3D9 lain perlu diuji. Sebagian server melarang mod ASI: cek aturan server.
+- Hanya exe 1.0 US; versi lain membuat plugin tidak aktif.
